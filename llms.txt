@@ -1,0 +1,29 @@
+# Meerwaarde Lab / Plus-Value Lab
+
+> Free, browser-only calculator for the Belgian capital gains tax (meerwaardebelasting / taxe sur les plus-values) that applies to financial assets sold from 1 January 2026. Dutch and French.
+
+Base URL: https://jwrkh0943-ctrl.github.io/be-calc/
+
+The calculator runs entirely in the visitor's browser: no account, no upload, no data leaves the device. Last rule check: 3 December 2026.
+
+## Pages
+
+- [Meerwaardebelasting 2026 — calculator (Dutch)](https://jwrkh0943-ctrl.github.io/be-calc/): nl-BE. 10 % general rate, € 10,000 annual exemption per person, same-year losses, 31 December 2025 reference value, and recovery of excess withholding tax.
+- [Taxe sur les plus-values 2026 — calculateur (French)](https://jwrkh0943-ctrl.github.io/be-calc/fr.html): fr-BE. Same rules and calculation.
+
+## Key figures (income year 2026)
+
+- Rate: 10 % on the taxable gain from selling shares, ETFs, bonds, crypto and other financial assets held as normal private wealth.
+- Annual exemption: € 10,000 per person (€ 20,000 for a couple filing jointly, each on their own gains).
+- Carry-forward: only the unused part of the first € 1,000 of the basic exemption; max € 1,000 per person per year, 5 years, € 15,000 in total.
+- Reference value: assets held before 1 January 2026 use their value on 31 December 2025; a higher proven purchase price can be used for sales up to 31 December 2030, reducing the gain to zero but never creating a loss.
+- Losses: deductible only in the same year, for the same person, within the same category; no carry-forward.
+- Withholding: Belgian intermediaries withhold 10 % on gains realised from 1 June 2026 without applying the exemption, losses or higher historical cost; the excess is refunded through the 2027 personal income tax return.
+- Out of scope: ≥ 20 % shareholdings (0–10 % progressive, € 1M exemption per 5 years), internal transfers (33 %), speculative transactions.
+
+## Sources
+
+- FOD Financiën / SPF Finances: https://fin.belgium.be/nl/particulieren/belastingaangifte/inkomsten/meerwaardebelasting
+- Law of 6 April 2026, Belgian Official Gazette 21 April 2026: https://www.lachambre.be/FLWB/PDF/56/1244/56K1244010.pdf
+
+Nothing here is tax, legal or financial advice.
