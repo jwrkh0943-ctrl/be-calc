@@ -2,14 +2,14 @@
 
 > Free, browser-only calculator for the Belgian capital gains tax (meerwaardebelasting / taxe sur les plus-values) that applies to financial assets sold from 1 January 2026. Dutch and French.
 
-Base URL: https://jwrkh0943-ctrl.github.io/be-calc/
+Base URL: https://rulecalc.io/be-calc/
 
 The calculator runs entirely in the visitor's browser: no account, no upload, no data leaves the device. Last rule check: 3 December 2026.
 
 ## Pages
 
-- [Meerwaardebelasting 2026 — calculator (Dutch)](https://jwrkh0943-ctrl.github.io/be-calc/): nl-BE. 10 % general rate, € 10,000 annual exemption per person, same-year losses, 31 December 2025 reference value, and recovery of excess withholding tax.
-- [Taxe sur les plus-values 2026 — calculateur (French)](https://jwrkh0943-ctrl.github.io/be-calc/fr.html): fr-BE. Same rules and calculation.
+- [Meerwaardebelasting 2026 — calculator (Dutch)](https://rulecalc.io/be-calc/): nl-BE. 10 % general rate, € 10,000 annual exemption per person, same-year losses, 31 December 2025 reference value, and recovery of excess withholding tax.
+- [Taxe sur les plus-values 2026 — calculateur (French)](https://rulecalc.io/be-calc/fr.html): fr-BE. Same rules and calculation.
 
 ## Key figures (income year 2026)
 
