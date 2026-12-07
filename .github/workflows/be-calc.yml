@@ -1,0 +1,138 @@
+name: rulecalc adsense-policy
+
+# One-off, idempotent cleanup for the AdSense policy review:
+#  - adds a localised privacy policy (with the Google AdSense / third-party
+#    cookie notice and the two opt-out links) where the sub-site had none
+#  - points the footer privacy link at that page
+#  - corrects privacy text and on-page claims that no longer match the site
+#    (e.g. "no ads", "no affiliate links") once the AdSense loader is present
+# Re-running changes nothing. Safe to delete after it has run.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rulecalc-seo-funnel
+  cancel-in-progress: false
+
+jobs:
+  policy:
+    if: ${{ !startsWith(github.event.head_commit.message || '', 'policy:') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write runner
+        run: |
+          cat > /tmp/policy_runner.py <<'PYEOF'
+          # -*- coding: utf-8 -*-
+          """Idempotent patcher for rulecalc.io AdSense-policy cleanup.
+
+          Runs inside the repository (GitHub Actions) or against a local clone.
+          Config (JSON, base64) describes:
+            dir          - subdirectory to process ("" for repo root)
+            newfile      - privacy page content (plain text) for <dir>privacy.html
+            rewrite      - [[old, new], ...] applied to every .html under dir
+            replace      - [[glob, old, new], ...] applied where old is present
+            insert_label - localised footer label; a footer link to privacy.html is
+                           added to pages that do not link to it yet
+          Prints one line per changed file and a SUMMARY. A second run changes nothing.
+          """
+          import base64, json, os, re, sys
+
+          SKIP = {"404.html", "dev-tests.html", "uc-test.html"}
+
+
+          def rel_files(root, sub):
+              base = os.path.join(root, sub) if sub else root
+              out = []
+              for dirpath, dirnames, filenames in os.walk(base):
+                  dirnames[:] = sorted(d for d in dirnames if d not in (".git", "node_modules", ".github", "assets", "img", "images", "data"))
+                  for fn in sorted(filenames):
+                      if fn.endswith(".html") and fn.lower() not in SKIP:
+                          out.append(os.path.join(dirpath, fn))
+              return out
+
+
+          def add_footer_link(text, label, prefix=""):
+              """Insert a footer link to privacy.html before the last </nav> inside <footer>."""
+              if re.search(r'href="%sprivacy\.html"' % re.escape(prefix), text):
+                  return text
+              f = text.rfind("</footer>")
+              if f < 0:
+                  return text
+              start = text.rfind("<footer", 0, f)
+              region = text[start:f]
+              nav = region.rfind("</nav>")
+              if nav >= 0:
+                  pos = start + nav
+                  return text[:pos] + '      <a href="privacy.html">%s</a>\n    ' % label + text[pos:]
+              pos = f
+              return text[:pos] + '<p><a href="privacy.html">%s</a></p>' % label + text[pos:]
+
+
+          def main():
+              cfg = json.loads(base64.b64decode(os.environ["RC_POLICY_CFG"]).decode("utf-8"))
+              root = os.getcwd()
+              changed = []
+              sub = cfg.get("dir", "")
+              d = os.path.join(root, sub) if sub else root
+
+              new = cfg.get("newfile")
+              if new:
+                  p = os.path.join(d, "privacy.html")
+                  old = open(p, encoding="utf-8").read() if os.path.exists(p) else None
+                  if old != new:
+                      open(p, "w", encoding="utf-8").write(new)
+                      changed.append(os.path.relpath(p, root))
+
+              rewrites = cfg.get("rewrite") or []
+              replaces = [r for r in (cfg.get("replace") or [])]
+              label = cfg.get("insert_label")
+
+              for full in rel_files(root, sub):
+                  rel = os.path.relpath(full, root).replace(os.sep, "/")
+                  name = os.path.basename(full)
+                  text = open(full, encoding="utf-8").read()
+                  orig = text
+                  if os.path.basename(os.path.dirname(full)) or True:
+                      for a, b in rewrites:
+                          if a in text:
+                              text = text.replace(a, b)
+                  for globpat, a, b in replaces:
+                      if (globpat == "*.html" or globpat == name or globpat == rel) and a in text and b not in text:
+                          text = text.replace(a, b)
+                  if label and name != "privacy.html":
+                      text = add_footer_link(text, label)
+                  if text != orig:
+                      open(full, "w", encoding="utf-8").write(text)
+                      changed.append(rel)
+
+              for c in changed:
+                  print("  policy " + c)
+              print("SUMMARY policy changed=%d" % len(changed))
+
+
+          if __name__ == "__main__":
+              main()
+          PYEOF
+      - name: Apply be-calc
+        env:
+          RC_POLICY_CFG: "eyJuZXdmaWxlIjogIjwhRE9DVFlQRSBodG1sPlxuPGh0bWwgbGFuZz1cIm5sXCI+XG48aGVhZD5cbjxtZXRhIGNoYXJzZXQ9XCJ1dGYtOFwiPlxuPG1ldGEgbmFtZT1cInZpZXdwb3J0XCIgY29udGVudD1cIndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xLCB2aWV3cG9ydC1maXQ9Y292ZXJcIj5cbjx0aXRsZT5Qcml2YWN5YmVsZWlkIHwgTWVlcndhYXJkZSBMYWI8L3RpdGxlPlxuPG1ldGEgbmFtZT1cImRlc2NyaXB0aW9uXCIgY29udGVudD1cIk1lZXJ3YWFyZGUgTGFiOiB3YXQgZGUgcmVrZW5odWxwZW4gaW4gamUgYnJvd3NlciBob3VkZW4sIHdhdCBlciBnZW1ldGVuIHdvcmR0IGVuIGhvZSBqZSBHb29nbGUgQWRTZW5zZS1jb29raWVzIGVuIGdlcGVyc29uYWxpc2VlcmRlIGFkdmVydGVudGllcyB3ZWlnZXJ0LlwiPlxuPGxpbmsgcmVsPVwiY2Fub25pY2FsXCIgaHJlZj1cImh0dHBzOi8vcnVsZWNhbGMuaW8vYmUtY2FsYy9wcml2YWN5Lmh0bWxcIj5cbjxtZXRhIG5hbWU9XCJyb2JvdHNcIiBjb250ZW50PVwiaW5kZXgsZm9sbG93LG1heC1pbWFnZS1wcmV2aWV3OmxhcmdlXCI+XG48bWV0YSBuYW1lPVwiZ29vZ2xlLWFkc2Vuc2UtYWNjb3VudFwiIGNvbnRlbnQ9XCJjYS1wdWItMjkzNTk1MzE2MDg3Mzk5NVwiPlxuPHNjcmlwdCBhc3luYyBzcmM9XCJodHRwczovL3BhZ2VhZDIuZ29vZ2xlc3luZGljYXRpb24uY29tL3BhZ2VhZC9qcy9hZHNieWdvb2dsZS5qcz9jbGllbnQ9Y2EtcHViLTI5MzU5NTMxNjA4NzM5OTVcIiBjcm9zc29yaWdpbj1cImFub255bW91c1wiPjwvc2NyaXB0PlxuPG1ldGEgbmFtZT1cInRoZW1lLWNvbG9yXCIgY29udGVudD1cIiMxYjNhNWNcIj5cbjxtZXRhIHByb3BlcnR5PVwib2c6dHlwZVwiIGNvbnRlbnQ9XCJ3ZWJzaXRlXCI+XG48bWV0YSBwcm9wZXJ0eT1cIm9nOnNpdGVfbmFtZVwiIGNvbnRlbnQ9XCJNZWVyd2FhcmRlIExhYlwiPlxuPG1ldGEgcHJvcGVydHk9XCJvZzp0aXRsZVwiIGNvbnRlbnQ9XCJQcml2YWN5YmVsZWlkIHwgTWVlcndhYXJkZSBMYWJcIj5cbjxtZXRhIHByb3BlcnR5PVwib2c6ZGVzY3JpcHRpb25cIiBjb250ZW50PVwiTWVlcndhYXJkZSBMYWI6IHdhdCBkZSByZWtlbmh1bHBlbiBpbiBqZSBicm93c2VyIGhvdWRlbiwgd2F0IGVyIGdlbWV0ZW4gd29yZHQgZW4gaG9lIGplIEdvb2dsZSBBZFNlbnNlLWNvb2tpZXMgZW4gZ2VwZXJzb25hbGlzZWVyZGUgYWR2ZXJ0ZW50aWVzIHdlaWdlcnQuXCI+XG48bWV0YSBwcm9wZXJ0eT1cIm9nOnVybFwiIGNvbnRlbnQ9XCJodHRwczovL3J1bGVjYWxjLmlvL2JlLWNhbGMvcHJpdmFjeS5odG1sXCI+XG48bGluayByZWw9XCJpY29uXCIgaHJlZj1cImRhdGE6aW1hZ2Uvc3ZnK3htbCwlM0NzdmcgeG1sbnM9J2h0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnJyB2aWV3Qm94PScwIDAgNjQgNjQnJTNFJTNDcmVjdCB3aWR0aD0nNjQnIGhlaWdodD0nNjQnIHJ4PScxNCcgZmlsbD0nJTIzMWIzYTVjJy8lM0UlM0N0ZXh0IHg9JzMyJyB5PSc0MicgZm9udC1zaXplPScyMicgZm9udC1mYW1pbHk9J3NhbnMtc2VyaWYnIGZvbnQtd2VpZ2h0PSc3MDAnIHRleHQtYW5jaG9yPSdtaWRkbGUnIGZpbGw9JyUyM2ZmZiclM0UxMCUyNSUzQy90ZXh0JTNFJTNDL3N2ZyUzRVwiPlxuPGxpbmsgcmVsPVwic3R5bGVzaGVldFwiIGhyZWY9XCJzdHlsZXMuY3NzXCI+XG5cbjxzdHlsZT5cbi5wcC13cmFwe21heC13aWR0aDo4MjBweDttYXJnaW46MCBhdXRvO3BhZGRpbmc6MjhweCAyMHB4IDU2cHh9XG4ucHAtd3JhcCBoMXtmb250LXNpemU6Y2xhbXAoMjZweCw0LjR2dywzNHB4KTtsaW5lLWhlaWdodDoxLjI7bWFyZ2luOjAgMCA2cHh9XG4ucHAtd3JhcCBoMntmb250LXNpemU6MThweDtsaW5lLWhlaWdodDoxLjM7bWFyZ2luOjI4cHggMCA4cHh9XG4ucHAtd3JhcCBwLC5wcC13cmFwIGxpe2ZvbnQtc2l6ZToxNS41cHg7bGluZS1oZWlnaHQ6MS43NTttYXJnaW46MCAwIDEwcHh9XG4ucHAtd3JhcCB1bHttYXJnaW46MCAwIDEycHg7cGFkZGluZy1sZWZ0OjIwcHh9XG4ucHAtd3JhcCBsaXttYXJnaW4tYm90dG9tOjZweH1cbi5wcC13cmFwIGF7dGV4dC1kZWNvcmF0aW9uOiB1bmRlcmxpbmV9XG4ucHAtdXBke2ZvbnQtc2l6ZToxM3B4O29wYWNpdHk6LjcyO21hcmdpbi1ib3R0b206MThweH1cbi5wcC1ub3Rle2ZvbnQtc2l6ZToxNHB4O29wYWNpdHk6Ljg7bWFyZ2luLXRvcDoyNnB4O2JvcmRlci10b3A6MXB4IHNvbGlkIHJnYmEoMTI4LDEyOCwxMjgsLjI4KTtwYWRkaW5nLXRvcDoxNHB4fVxuLnBwLWhlYWR7ZGlzcGxheTpmbGV4O2FsaWduLWl0ZW1zOmNlbnRlcjtqdXN0aWZ5LWNvbnRlbnQ6c3BhY2UtYmV0d2VlbjtnYXA6MTRweDttYXgtd2lkdGg6ODIwcHg7bWFyZ2luOjAgYXV0bztwYWRkaW5nOjE2cHggMjBweDtib3JkZXItYm90dG9tOjFweCBzb2xpZCByZ2JhKDEyOCwxMjgsMTI4LC4yNSl9XG4ucHAtaGVhZCBhe2ZvbnQtd2VpZ2h0OjcwMDt0ZXh0LWRlY29yYXRpb246bm9uZX1cbi5wcC1oZWFkIC5wcC1icmFuZHtmb250LXNpemU6MTZweH1cbi5wcC1oZWFkIC5wcC1iYWNre2ZvbnQtc2l6ZToxNHB4fVxuPC9zdHlsZT5cblxuPC9oZWFkPlxuPGJvZHk+XG48aGVhZGVyIGNsYXNzPVwicHAtaGVhZFwiPlxuICA8YSBjbGFzcz1cInBwLWJyYW5kXCIgaHJlZj1cIi9iZS1jYWxjL1wiPiZsYXJyOyBNZWVyd2FhcmRlIExhYjwvYT5cbiAgPGEgY2xhc3M9XCJwcC1iYWNrXCIgaHJlZj1cImh0dHBzOi8vcnVsZWNhbGMuaW8vXCI+cnVsZWNhbGMuaW88L2E+XG48L2hlYWRlcj5cbjxtYWluIGNsYXNzPVwicHAtd3JhcFwiPlxuPGgxPlByaXZhY3liZWxlaWQ8L2gxPlxuPHAgY2xhc3M9XCJwcC11cGRcIj5MYWF0c3QgYmlqZ2V3ZXJrdDogNyBkZWNlbWJlciAyMDI2PC9wPlxuPHA+RGV6ZSBwYWdpbmEgbGVndCB1aXQgd2F0IDxzdHJvbmc+TWVlcndhYXJkZSBMYWI8L3N0cm9uZz4gbWV0IGplIGdlZ2V2ZW5zIGRvZXQuIDxzdHJvbmc+TWVlcndhYXJkZSBMYWI8L3N0cm9uZz4gaXMgZWVuIGdyYXRpcyB2ZXJ6YW1lbGluZyByZWtlbmh1bHBlbiBkaWUgdm9sbGVkaWcgaW4gamUgYnJvd3NlciBkcmFhaWVuOiBkZSBuaWV1d2UgQmVsZ2lzY2hlIG1lZXJ3YWFyZGViZWxhc3RpbmcgdmFuIDEwJSBvcCBhYW5kZWxlbiwgbWV0IGRlIHZyaWpzdGVsbGluZyB2YW4gMTAuMDAwIGV1cm8gZW4gZGUgd2Vya2luZyB2YW5hZiAyMDI2Li48L3A+XG48aDI+V2F0IGplIGludnVsdCBibGlqZnQgaW4gamUgYnJvd3NlcjwvaDI+PHA+RWxrIGJlZHJhZyBkYXQgamUgaW52b2VydCB3b3JkdCBkb29yIEphdmFTY3JpcHQgaW4gamUgZWlnZW4gYnJvd3NlciBnZWxlemVuIGVuIGJlcmVrZW5kLiBIZXQgZ2FhdCBuaWV0IG5hYXIgZWVuIHNlcnZlciwgd29yZHQgbmlldCBpbiBlZW4gZGF0YWJhc2Ugb3BnZXNsYWdlbiBlbiB2ZXJkd2lqbnQgYWxzIGplIGhldCB0YWJibGFkIHNsdWl0LiBFciBpcyBnZWVuIGFjY291bnQsIGdlZW4gaW5sb2cgZW4gZ2VlbiBiZXRhbGluZyBvcCBkZXplIHNpdGUuPC9wPlxuPGgyPldhdCBhdXRvbWF0aXNjaCB3b3JkdCB2ZXJ6YW1lbGQ8L2gyPjxwPkRlIHNpdGUgd29yZHQgZ2VsZXZlcmQgdmlhIEdpdEh1YiBQYWdlcyAoR2l0SHViLCBJbmMuKSwgZGF0IGdld29uZSB0b2VnYW5nc2xvZ3MgKElQLWFkcmVzLCBicm93c2VydHlwZSwgdGlqZHN0aXApIGthbiBiZXdhcmVuIHZvb3IgYmV2ZWlsaWdpbmcgZW4gYmVoZWVyLiBXaWogbGV6ZW4gb2YgYmV3YXJlbiBkaWUgbG9ncyBuaWV0LjwvcD5cbjxwPlBhZ2luYXdlZXJnYXZlbiB3b3JkZW4gZ2V0ZWxkIG1ldCBHb29nbGUgQW5hbHl0aWNzIDQgKEctVzY1NEU5OExCVik6IGRlIHBhZ2luYSwgZWVuIGdsb2JhbGUgbG9jYXRpZSBhZmdlbGVpZCB2YW4gaGV0IElQLWFkcmVzIChJUC1hbm9uaW1pc2VyaW5nIHN0YWF0IGFhbiksIGRlIHZlcndpanplbmRlIHBhZ2luYSBlbiBiYXNpc2dlZ2V2ZW5zIG92ZXIgaGV0IGFwcGFyYWF0LiBEZSBiZWRyYWdlbiBkaWUgamUgaW52b2VydCB6aXR0ZW4gZGFhciBub29pdCBiaWouPC9wPlxuPGgyPkNvb2tpZXMgZW4gYWR2ZXJ0ZW50aWVzPC9oMj48cD5EZXplIHNpdGUgd29yZHQgZG9vciBhZHZlcnRlbnRpZXMgZ2VmaW5hbmNpZXJkIGVuIGdlYnJ1aWt0IEdvb2dsZSBBZFNlbnNlLiBHb29nbGUgZW4gemlqbiBwYXJ0bmVycyBrdW5uZW4gY29va2llcyBnZWJydWlrZW4gb20gYWR2ZXJ0ZW50aWVzIHRlIHRvbmVuLjwvcD48dWw+PGxpPkV4dGVybmUgbGV2ZXJhbmNpZXJzLCB3YWFyb25kZXIgR29vZ2xlLCBnZWJydWlrZW4gY29va2llcyBvbSBhZHZlcnRlbnRpZXMgdGUgdG9uZW4gb3AgYmFzaXMgdmFuIGVlcmRlcmUgYmV6b2VrZW4gYWFuIGRlemUgb2YgYW5kZXJlIHdlYnNpdGVzLjwvbGk+PGxpPkRvb3JkYXQgR29vZ2xlIGFkdmVydGVudGllY29va2llcyBnZWJydWlrdCwga3VubmVuIEdvb2dsZSBlbiB6aWpuIHBhcnRuZXJzIGFkdmVydGVudGllcyB0b25lbiBvcCBiYXNpcyB2YW4gamUgYmV6b2VrIGFhbiBkZXplIHNpdGUgZW4vb2YgYW5kZXJlIHNpdGVzLjwvbGk+PGxpPkdlcGVyc29uYWxpc2VlcmRlIGFkdmVydGVudGllcyBrdW4gamUgdWl0emV0dGVuIGluIGRlIEdvb2dsZS1hZHZlcnRlbnRpZS1pbnN0ZWxsaW5nZW4gKGdvb2dsZS5jb20vc2V0dGluZ3MvYWRzKTsgY29va2llcyB2YW4gZXh0ZXJuZSBsZXZlcmFuY2llcnMgd2VpZ2VyIGplIHZpYSBhYm91dGFkcy5pbmZvL2Nob2ljZXMuPC9saT48bGk+QW5hbHl0aXNjaGUgY29va2llcyAoX2dhLCBfZ2FfKikgd29yZGVuIGRvb3IgR29vZ2xlIEFuYWx5dGljcyA0IGdlcGxhYXRzdCBlbiBibGlqdmVuIG1heGltYWFsIHR3ZWUgamFhci4gSmUga3VudCB6ZSB3ZWlnZXJlbiBtZXQgZGUgR29vZ2xlIEFuYWx5dGljcyBvcHQtb3V0LWFkZC1vbiwgbWV0IGVlbiBhZGJsb2NrZXIgb2YgdHJhY2tlcmJsb2trZXJpbmcsIG9mIGluIGplIGJyb3dzZXJpbnN0ZWxsaW5nZW4uPC9saT48bGk+SW4gZGUgRUVSLCBoZXQgVksgZW4gWndpdHNlcmxhbmQgaXMgZ2VwZXJzb25hbGlzZWVyZGUgcmVjbGFtZSBhbGxlZW4gbWV0IHRvZXN0ZW1taW5nIHRvZWdlc3RhYW47IGRpZSB2cmFnZW4gd2UgYmlqIGhldCBlZXJzdGUgYmV6b2VrIGVuIGplIGt1bnQgaGFhciBpbnRyZWtrZW4gZG9vciBkZSBzaXRlZ2VnZXZlbnMgdGUgd2lzc2VuLjwvbGk+PC91bD48cD5XZSB2cmFnZW4gbmllbWFuZCBvcCBlZW4gYWR2ZXJ0ZW50aWUgdGUga2xpa2tlbiwgd2UgcGxhYXRzZW4gZ2VlbiBhZHZlcnRlbnRpZXMgb3ZlciBkZSBpbmhvdWQgb2YgZGUgcmVrZW5odWxwIGVuIGdlZW4gZW5rZWxlIGFkdmVydGVudGllcGFydG5lciBrcmlqZ3Qgd2F0IGplIGludnVsdC48L3A+XG48aDI+TGlua3MgbmFhciBhbmRlcmUgc2l0ZXM8L2gyPjxwPkRlemUgc2l0ZSBsaW5rdCBuYWFyIGJlbGFzdGluZ2RpZW5zdGVuLCBhYW5iaWVkZXJzIGVuIGFuZGVyZSB3ZWJzaXRlcy4gWm9kcmEgamUgZGV6ZSBzaXRlIHZlcmxhYXQgZ2VsZHQgaHVuIGJlbGVpZDsgd2lqIHppam4gYWxsZWVuIHZlcmFudHdvb3JkZWxpamsgdm9vciBvbnplIGVpZ2VuIHBhZ2luYSdzLjwvcD5cbjxoMj5LaW5kZXJlbjwvaDI+PHA+RGUgcmVrZW5odWxwZW4gemlqbiBhbGdlbWVuZSB6YWtlbGlqa2UgZW4gZmlzY2FsZSB0b29scywgbmlldCBnZXJpY2h0IG9wIGtpbmRlcmVuLCBlbiB3ZSB2ZXJ6YW1lbGVuIG5pZXQgYmV3dXN0IGdlZ2V2ZW5zIHZhbiBraW5kZXJlbi48L3A+XG48aDI+SmUgcmVjaHRlbjwvaDI+PHA+T21kYXQgd2UgemVsZiBnZWVuIHBlcnNvb25zZ2VnZXZlbnMgYmV3YXJlbiwgaXMgZXIgZ2VlbiBwcm9maWVsIG9tIG9wIHRlIHZyYWdlbiwgdGUgY29ycmlnZXJlbiBvZiB0ZSB2ZXJ3aWpkZXJlbi4gR2VicnVpayB2b29yIGFuYWx5c2UtIGVuIGFkdmVydGVudGllZGF0YSBkZSBvcHQtb3V0cyBoaWVyYm92ZW4uIEluIGRlIEVFUiBlbiBoZXQgVksga3VuIGplIG9ucyBiZW5hZGVyZW4gb3ZlciBqZSByZWNodGVuIG9uZGVyIGRlIEFWRy48L3A+XG48aDI+V2lqemlnaW5nZW48L2gyPjxwPkJpaiB3aWp6aWdpbmcgcHVibGljZXJlbiB3ZSBkZSBuaWV1d2UgdmVyc2llIG1ldCBkYXR1bSBvcCBkZXplIHBhZ2luYS48L3A+XG48aDI+Q29udGFjdDwvaDI+PHA+VnJhZ2VuIG92ZXIgZGl0IGJlbGVpZDogandya2gwOTQzQGdtYWlsLmNvbS48L3A+XG48cCBjbGFzcz1cInBwLW5vdGVcIj5EZSByZXN0IHZhbiBydWxlY2FsYy5pbyAoVG9vbHMgTGFiKSBwdWJsaWNlZXJ0IGVlbiBlaWdlbiB2ZXJrbGFyaW5nIG9wIHJ1bGVjYWxjLmlvL3ByaXZhY3kuaHRtbC48L3A+XG48cCBjbGFzcz1cInBwLW5vdGVcIj48YSBocmVmPVwiL2JlLWNhbGMvXCI+VGVydWcgbmFhciBkZSByZWtlbmh1bHBlbjwvYT4gJm1pZGRvdDsgPGEgaHJlZj1cImh0dHBzOi8vcnVsZWNhbGMuaW8vXCI+VG9vbHMgTGFiPC9hPjwvcD5cbjwvbWFpbj5cbjwvYm9keT5cbjwvaHRtbD5cbiIsICJyZXdyaXRlIjogW1siaHR0cHM6Ly9ydWxlY2FsYy5pby9wcml2YWN5Lmh0bWwiLCAicHJpdmFjeS5odG1sIl1dLCAiaW5zZXJ0X2xhYmVsIjogIlByaXZhY3kifQ=="
+        run: python3 /tmp/policy_runner.py
+      - name: Commit changes
+        run: |
+          git config user.name "jwrkh0943-ctrl"
+          git config user.email "jwrkh0943@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "policy: privacy page, footer link and ad/affiliate wording fixes"
+          for i in 1 2 3; do
+            if git push; then exit 0; fi
+            git pull --rebase --autostash origin main
+          done
+          exit 1
