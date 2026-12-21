@@ -9,7 +9,7 @@ The calculator runs entirely in the visitor's browser: no account, no upload, no
 ## Pages
 
 - [Meerwaardebelasting 2026 — calculator (Dutch)](https://rulecalc.io/be-calc/): nl-BE. 10 % general rate, € 10,000 annual exemption per person, same-year losses, 31 December 2025 reference value, and recovery of excess withholding tax.
-- [Taxe sur les plus-values 2026 — calculateur (French)](https://rulecalc.io/be-calc/fr.html): fr-BE. Same rules and calculation.
+- [Taxe sur les plus-values 2026 — calculateur (French)](https://rulecalc.io/be-calc/): fr-BE. Same rules and calculation.
 
 ## Key figures (income year 2026)
 
