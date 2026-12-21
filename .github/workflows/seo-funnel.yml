@@ -1,8 +1,15 @@
-name: rulecalc seo-funnel
+name: rulecalc seo-harden
 
-# Adds Google Discover max-image-preview, WebApplication/FAQPage JSON-LD,
-# report-share.js and one footer shop CTA to every page that lacks them.
-# Idempotent: re-running changes nothing. Safe to delete once applied.
+# SEO/GEO hardening + shop-CTA guard for rulecalc.io.
+# Per HTML page:
+#   1. robots meta -> index,follow,max-image-preview:large (Google Discover)
+#   2. WebApplication JSON-LD when no WebApplication/SoftwareApplication exists
+#   3. FAQPage JSON-LD built from the page's own visible <details> Q&A
+#   4. report-share.js (inline result report + embed widget) when missing
+#   5. strips every shop / Gumroad CTA (data-cta-* attrs, <p class="rc-shop">
+#      footer lines, the footer Gumroad link) so none is ever shown again
+# No shop, Gumroad or affiliate CTA is ever injected.
+# Idempotent: re-running changes nothing; a clean tree commits nothing.
 
 on:
   push:
@@ -21,11 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Apply SEO/GEO and revenue-funnel hardening
-        env:
-          RC_CFG_B64: "eyJyZXBvIjogImJlLWNhbGMiLCAiY3RhIjogeyJocmVmIjogImh0dHBzOi8vNzExODIzOTYwMzEyNC5ndW1yb2FkLmNvbS8iLCAibGFiZWwiOiAiIiwgIm5vdGUiOiAiR3Vtcm9hZCJ9LCAib3ZlcnJpZGVzIjoge30sICJjYXRlZ29yeSI6ICJGaW5hbmNlQXBwbGljYXRpb24ifQ=="
+      - name: Apply SEO/GEO hardening and strip shop CTAs
         run: |
-          cat > /tmp/seo_funnel.py <<'PYEOF'
+          cat > /tmp/seo_harden.py <<'PYEOF'
           #!/usr/bin/env python3
           # -*- coding: utf-8 -*-
           """rulecalc.io page SEO/GEO + revenue-funnel hardener.
@@ -38,7 +43,7 @@ jobs:
             2. WebApplication JSON-LD when no WebApplication/SoftwareApplication exists
             3. FAQPage JSON-LD built from the page's own visible <details> Q&A
             4. report-share.js (inline report + mobile sticky CTA) when missing
-            5. one footer revenue link to a real Gumroad product when no in-page shop link
+            5. (removed) no shop / Gumroad CTA is ever injected
           """
           import json, os, re, sys, html
 
@@ -238,6 +243,35 @@ jobs:
 
 
           SHOP_RE = re.compile(r'<p class="rc-shop"[^>]*>.*?</p>\n?', re.S)
+          SCRIPT_RE = re.compile(r'<script\b[^>]*src="(?:https://rulecalc\.io/)?report-share\.js"[^>]*>')
+          ATTR_RE = re.compile(r'\s+data-cta-(?:href|label|note)="[^"]*"')
+          FOOT_RE = re.compile(r'[ \t]*<a href="https://7118239603124\.gumroad\.com/"[^>]*>Gumroad</a>[^\n]*\n')
+          COMMENT_FIX = [
+              ("report-share.js(임베드 위젯·상점 CTA)와 gumroad.com 푸터 링크는",
+               "report-share.js(임베드 위젯)와 상점 푸터 링크는"),
+              ("자동 주입되는 상점 CTA(gumroad.com 등)·임베드 위젯을 넣지 않습니다",
+               "상점 CTA·임베드 위젯을 넣지 않습니다"),
+              ("자동 주입되는 상점 CTA·임베드 위젯을 넣지 않습니다(gumroad.com 링크 없음)",
+               "상점 CTA·임베드 위젯을 넣지 않습니다"),
+              ("The report-share.js embed widget and the gumroad.com footer link do not belong on a file-redaction tool,",
+               "The report-share.js embed widget and a shop footer link do not belong on a file-redaction tool,"),
+              ("report-share.js (embed widget, shop CTA) and the gumroad.com footer link do not belong on a file tool,",
+               "report-share.js (embed widget) and a shop footer link do not belong on a file tool,"),
+          ]
+
+
+          def strip_shop(text):
+              """Remove every shop / Gumroad CTA the old funnel left behind."""
+              def _f(m):
+                  tag = m.group(0)
+                  return ATTR_RE.sub("", tag) if "gumroad" in tag.lower() else tag
+              text = SCRIPT_RE.sub(_f, text)
+              text = SHOP_RE.sub("", text)
+              text = FOOT_RE.sub("", text)
+              for a, b in COMMENT_FIX:
+                  text = text.replace(a, b)
+              return text
+
 
 
           def repair_report_share(text, cta):
@@ -281,16 +315,21 @@ jobs:
 
           def process(path, rel):
               raw = open(path, encoding="utf-8").read()
-              text = raw
+              orig = raw
+              text = strip_shop(raw)
               langs = page_lang(text)
               robots = re.findall(r'<meta\s+name=["\']robots["\']\s+content=["\']([^"\']*)["\']', text, re.I)
               if any("noindex" in r for r in robots):
+                  if text != orig:
+                      if not DRY:
+                          open(path, "w", encoding="utf-8").write(text)
+                      return rel, {"robots": 0, "webapp": 0, "faq": 0, "rs": 0, "cta": 1}
                   return None
               stats = {"robots": 0, "webapp": 0, "faq": 0, "rs": 0, "cta": 0}
               text, ch = add_robots(text)
               stats["robots"] = int(ch)
 
-              is_tool = not SKIP_SCHEMA.search(rel)
+              is_tool = not SKIP_SCHEMA.search(rel) and not rel.startswith("en/")  # /en/ hub is a Product Hunt landing page: no shop CTA, no report-share
               if is_tool:
                   url = (re.search(r'<link\s+rel=["\']canonical["\']\s+href=["\']([^"\']+)', text, re.I) or [None, ""])[1]
                   title = strip_tags((re.search(r"<title>(.*?)</title>", text, re.S | re.I) or [None, ""])[1])
@@ -301,25 +340,15 @@ jobs:
                       stats["webapp"] = int(ch)
                   text, n = add_faq(text)
                   stats["faq"] = n
-                  override = OVERRIDES.get(rel) or {}
-                  cta = dict(DEFAULT_CTA)
-                  cta.update({k: v for k, v in override.items() if v})
-                  label, note = label_set(langs)
-                  if not cta.get("label"):
-                      cta["label"] = label
-                  if not cta.get("note"):
-                      cta["note"] = note
-                  text, ch = add_report_share(text, langs, cta)
+                  # shop CTA injection removed (2026-12-14): never add Gumroad or shop links
+                  text, ch = add_report_share(text, langs, {})
                   stats["rs"] = int(ch)
-                  text, ch2 = repair_report_share(text, cta)
-                  stats["rs"] += int(ch2)
                   had_shop = bool(SHOP_RE.search(text))
                   if had_shop:
                       text = SHOP_RE.sub("", text, count=1)
-                  text, ch = add_footer_cta(text, cta)
-                  stats["cta"] = int(ch or had_shop)
+                  stats["cta"] = int(had_shop)
 
-              if text != raw:
+              if text != orig:
                   if not DRY:
                       open(path, "w", encoding="utf-8").write(text)
                   return rel, stats
@@ -354,7 +383,7 @@ jobs:
           if __name__ == "__main__":
               main()
           PYEOF
-          python3 /tmp/seo_funnel.py
+          python3 /tmp/seo_harden.py
       - name: Commit changed pages
         run: |
           git config user.name "jwrkh0943-ctrl"
@@ -362,7 +391,7 @@ jobs:
           git add -A
           git reset -q -- .github/workflows 2>/dev/null || true
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
-          git commit -m "SEO/GEO + revenue funnel: max-image-preview, WebApplication/FAQPage, report-share, shop CTA"
+          git commit -m "SEO/GEO: max-image-preview, WebApplication/FAQPage, report-share (no shop CTA)"
           if git push; then echo "pushed (attempt 1)"; exit 0; fi
           for attempt in 1 2 3 4 5; do
             echo "push rejected (attempt $attempt) - fetching origin/main and rebasing"
