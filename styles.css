@@ -12,13 +12,21 @@
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;
 }
 @media (prefers-color-scheme: dark){
-  html{--bg:#0c1218;--bg-soft:#121b23;--card:#131d26;--card-2:#17222c;
+  html:root{--bg:#0c1218;--bg-soft:#121b23;--card:#131d26;--card-2:#17222c;
     --ink:#eef3f7;--ink-2:#cbd5df;--sub:#93a2b0;--line:#24313d;--line-strong:#35485a;
     --brand:#8ab6d9;--brand-dark:#6ea1c8;--brand-soft:#152738;
     --accent:#e6bd63;--accent-soft:#2b2315;
     --good:#4fd3ac;--good-soft:#0e2b25;--warn:#ff9c78;--warn-soft:#2d1a13;
     --shadow:0 1px 2px rgba(0,0,0,.4),0 16px 34px -24px #000;
     --shadow-lg:0 2px 8px rgba(0,0,0,.5),0 34px 70px -42px #000;}
+  /* 다크 팔레트의 밝은 --brand를 배경으로 쓰는 버튼·배지는 글자를 어둡게(대비 확보) */
+  .chip.chip.is-on,.chip.chip.is-on:hover{color:#08111c}
+  .brand-mark.brand-mark{color:#08111c}
+  .tabs.tabs button[aria-selected="true"]{color:#08111c}
+  .seg2.seg2 button[aria-pressed="true"]{color:#08111c}
+  body .rs-btn.rs-copy{color:#08111c}
+  body .rs-bar .rs-bar-cta,body .rs-bar .rs-bar-cta:hover{color:#08111c}
+  body .lang-switch a[aria-current="true"],body .lang-switch a[aria-current="true"]:hover{color:#08111c}
   .btn-primary{color:#08121c!important}
 }
 *{box-sizing:border-box}
